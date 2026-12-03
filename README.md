@@ -43,23 +43,31 @@ The simulation was a team effort. A teammate primarily ran the AWS CLI actions, 
 
 ## Key findings
 
-| Control or test | Observed result |
+| Area | What we observed |
 | --- | --- |
-| SSE-C blocking | S3 rejected attempted writes using SSE-C in both tested configurations. |
-| Object writes | An authorized write in Scenario A succeeded using the bucket's default SSE-S3 encryption. CloudTrail recorded the event, and an SNS email notification was received. |
-| Read monitoring | CloudTrail recorded individual reads. The basic alerting rule did not email on isolated reads, while the volume-based rule tested in Scenario B sent an alert after six reads within five minutes. |
-| Recovery access | The tested identities were denied access to the recovery buckets. In Scenario B, the dedicated recovery identity could read from its recovery bucket, and CloudTrail recorded that activity. |
-| Deletion without versioning | After an object was deleted in Scenario A, the target bucket had no previous version to restore. |
-| Recovery with S3 Versioning | After a controlled overwrite in Scenario B, we recovered the original version and verified its contents by comparing hashes. |
-| Protection with S3 Object Lock | S3 rejected the attempt to delete the protected original version in Scenario B. |
+| SSE-C protection | With SSE-C blocking active, S3 rejected the tested writes using customer-provided keys. In a separate controlled test with temporarily expanded permissions, the team reproduced the Codefinger-style behavior. The object remained stored, but its contents were inaccessible without the correct key. |
+| Ordinary writes and Lifecycle | Authorized writes could still modify objects using SSE-S3. The controlled Lifecycle test also showed that permission to administer Lifecycle could affect object availability. |
+| Separation of duties | In Scenario B, the work identity could read from the hardened bucket, but its attempts to write there or access recovery data were denied. The dedicated backup identity could read objects and add new recovery copies. A conditional write control rejected the tested attempt to overwrite an existing recovery copy. |
+| Recovery without versioning | After a deletion in Scenario A, the unversioned bucket had no previous version to restore. |
+| Recovery with Versioning | After a controlled overwrite in Scenario B, we recovered the original version and verified its contents by comparing hashes. |
+| Protection with Object Lock | S3 rejected the attempt to delete the protected original version in Scenario B. |
+
+## Detection and monitoring coverage
+
+I correlated CloudTrail events with EventBridge processing and SNS notifications. In Scenario A, the alerting rule matched individual events. In Scenario B, the pipeline used Lambda and DynamoDB to track sequences across events.
+
+Six reads within five minutes triggered an email in Scenario B. Isolated reads and routine backup activity were recorded without generating the same alert. This let us evaluate which activities were visible in the logs and which warranted notification.
+
+We also identified a monitoring gap. CLI requests with invalid credentials were rejected, but we found neither corresponding events nor email alerts in the monitoring path tested.
+
+## Incident response and recovery
+
+The team documented containment actions including deactivating exposed keys, blocking the compromised identity, removing the unwanted Lifecycle rule, and preserving evidence. The recovery tests used available copies and previous object versions. Screenshots, logs, and hash comparisons supported the recovery findings.
 
 ## Conclusion
 
-Blocking SSE-C prevented the specific encryption behavior we tested. Operations allowed by IAM, including ordinary writes, could still succeed. Least privilege restricted what each identity could do, CloudTrail and alerting made selected actions visible, and the hardened configuration preserved a version we could recover and verify.
+The lab showed how IAM, S3 protection settings, detection, and recovery address different parts of the same incident. SSE-C blocking constrained one encryption technique. Separate permissions limited access to recovery data, while Versioning and Object Lock helped preserve a recoverable copy.
 
 ## Scope and limitations
 
-These results reflect the lab's policies, bucket settings, and alert rules. The read threshold was chosen for the lab and would need to be tuned against normal activity before production use.
-## Technologies
-
-Amazon S3 · AWS IAM · AWS CloudTrail · Amazon EventBridge · Amazon SNS
+The results apply to the identities, bucket settings, and operations tested in the lab. The six-read threshold was chosen for the experiment and would need to be tuned against normal activity before production use. The CLI authentication tests also showed that alert coverage depends on whether the relevant events reach the detection pipeline.
